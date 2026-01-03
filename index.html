@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Event Camera</title>
+  <style>
+    body{margin:0;background:#0b0b0b;color:#fff;font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;display:grid;place-items:center;min-height:100svh}
+    .app{width:min(100vw,520px);padding:12px;box-sizing:border-box}
+    .stage{position:relative;width:100%;aspect-ratio:9/16;background:#000;border-radius:16px;overflow:hidden}
+    video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+    .controls{display:grid;gap:10px;margin-top:12px}
+    button{border:0;border-radius:14px;padding:14px 16px;font-size:16px;font-weight:700;cursor:pointer}
+    .primary{background:#fff;color:#000}
+    .secondary{background:#2a2a2a;color:#fff}
+    .note{font-size:13px;opacity:.85;line-height:1.4}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="stage" id="stage">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="canvas"></canvas>
+    </div>
+
+    <div class="controls">
+      <button class="primary" id="saveBtn">保存（画像を作成）</button>
+      <button class="secondary" id="switchBtn">カメラ切替（イン/アウト）</button>
+      <div class="note" id="status">起動中… カメラ許可が出たら「許可」を押してください。</div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const video = document.getElementById("video");
+  const canvas = document.getElementById("canvas");
+  const ctx = canvas.getContext("2d");
+  const stage = document.getElementById("stage");
+  const statusEl = document.getElementById("status");
+
+  const overlay1 = new Image(); overlay1.src = "overlay1.jpg";
+  const overlay2 = new Image(); overlay2.src = "overlay2.png";
+
+  const OVERLAY_SIZE = 50;     // 表示サイズ（50x50相当）
+  const MARGIN = 12;
+
+  let stream = null;
+  let facingMode = "environment"; // 背面が初期
+
+  function resizeCanvas() {
+    const rect = stage.getBoundingClientRect();
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  async function startCamera() {
+    try {
+      statusEl.textContent = "カメラ起動中…";
+      if (stream) stream.getTracks().forEach(t => t.stop());
+
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+
+      video.srcObject = stream;
+      await video.play();
+      resizeCanvas();
+      requestAnimationFrame(draw);
+
+      statusEl.textContent = "OK：保存ボタンで画像を作れます。";
+    } catch (e) {
+      console.error(e);
+      statusEl.textContent = "カメラを起動できません。HTTPS接続とカメラ許可を確認してください。";
+    }
+  }
+
+  function draw() {
+    const rect = stage.getBoundingClientRect();
+    const w = rect.width, h = rect.height;
+    const vw = video.videoWidth, vh = video.videoHeight;
+
+    if (vw && vh) {
+      // videoのobject-fit: cover と同じ見え方に合わせて描画
+      const scale = Math.max(w / vw, h / vh);
+      const sw = w / scale, sh = h / scale;
+      const sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+
+      if (overlay1.complete)
+        ctx.drawImage(overlay1, MARGIN, MARGIN, OVERLAY_SIZE, OVERLAY_SIZE);
+
+      if (overlay2.complete)
+        ctx.drawImage(overlay2, w - OVERLAY_SIZE - MARGIN, h - OVERLAY_SIZE - MARGIN, OVERLAY_SIZE, OVERLAY_SIZE);
+    }
+    requestAnimationFrame(draw);
+  }
+
+  async function saveImage() {
+    const blob = await new Promise(r => canvas.toBlob(r, "image/png", 1.0));
+    if (!blob) return;
+
+    const filename = `event_${new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")}.png`;
+
+    // iPhoneでも保存しやすい：共有を優先
+    const file = new File([blob], filename, { type: "image/png" });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Event Photo" });
+      return;
+    }
+
+    // フォールバック：ダウンロード
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    statusEl.textContent = "保存できない場合は共有（↑）から“写真に保存”を選んでください。";
+  }
+
+  document.getElementById("saveBtn").addEventListener("click", saveImage);
+  document.getElementById("switchBtn").addEventListener("click", async () => {
+    facingMode = (facingMode === "environment") ? "user" : "environment";
+    await startCamera();
+  });
+
+  window.addEventListener("resize", resizeCanvas);
+
+  // 画像が先に読めても読めなくても起動はできるが、待ってからの方が確実
+  Promise.all([
+    new Promise(res => overlay1.onload = res),
+    new Promise(res => overlay2.onload = res),
+  ]).finally(() => startCamera());
+})();
+</script>
+</body>
+</html>
